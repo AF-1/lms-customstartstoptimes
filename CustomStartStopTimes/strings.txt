@@ -26,7 +26,7 @@ PLUGIN_CUSTOMSTARTSTOPTIMES_CUSTOMSKIPSTOPTIME
 	EN	Custom Skip Stop Time
 
 PLUGIN_CUSTOMSTARTSTOPTIMES_TEMPIGNORECSSTIMES_HEADER
-	EN	Ignore this tracks's start/stop/skip times
+	EN	Ignore this track's start/stop/skip times
 
 PLUGIN_CUSTOMSTARTSTOPTIMES_TEMPIGNORECSSTIMES
 	EN	Ignore this track's start/stop/skip times for

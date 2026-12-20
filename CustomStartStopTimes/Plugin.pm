@@ -84,7 +84,24 @@ sub _CSSTcommandCB {
 	main::DEBUGLOG && $log->is_debug && $log->debug('Received command "'.$request->getRequestString().'" from client "'.$clientID.'"');
 	my $track = Slim::Player::Playlist::track($client);
 
-	if (defined $track && $track->remote == 0) {
+	## newsong
+	# always clear old timers, even if the new track has no custom times
+	if ($request->isCommand([['playlist'],['newsong']])) {
+		main::DEBUGLOG && $log->is_debug && $log->debug('Received "newsong" cb.');
+		Slim::Utils::Timers::killTimers($client, \&nextTrack);
+		Slim::Utils::Timers::killTimers($client, \&skipPart);
+		$client->pluginData('CSSTskippedTrackID' => '') if ($client->pluginData('CSSTskippedTrackID') && (!defined $track || $client->pluginData('CSSTskippedTrackID') ne $track->id));
+	}
+
+	## stop
+	if ($request->isCommand([["stop"]]) || $request->isCommand([['mode'],['stop']]) || $request->isCommand([['playlist'],['stop']]) || $request->isCommand([['playlist'],['sync']]) || $request->isCommand([['playlist'],['clear']]) || $request->isCommand([['power']])) {
+		main::DEBUGLOG && $log->is_debug && $log->debug('Received "stop", "clear", "power" or "sync" cb.');
+		Slim::Utils::Timers::killTimers($client, \&nextTrack);
+		Slim::Utils::Timers::killTimers($client, \&skipPart);
+		$client->pluginData('CSSTskippedTrackID' => '');
+	}
+
+	if (defined $track && !$track->remote) {
 		my $currentComment = $track->comment;
 		if ($currentComment && $currentComment ne '') {
 			main::DEBUGLOG && $log->is_debug && $log->debug("Current track's comment on client '".$clientID."' = ".$currentComment);
@@ -97,13 +114,8 @@ sub _CSSTcommandCB {
 			if ($hasStartTime || $hasStopTime || ($hasSkipStartTime && $hasSkipStopTime)) {
 				## newsong
 				if ($request->isCommand([['playlist'],['newsong']])) {
-					main::DEBUGLOG && $log->is_debug && $log->debug('Received "newsong" cb.');
-					# stop old timers for this client
-					Slim::Utils::Timers::killTimers($client, \&nextTrack);
-					Slim::Utils::Timers::killTimers($client, \&skipPart);
 					jumpToStartTime($client, $track) if $hasStartTime;
 					customStopTimer($client, $track) if $hasStopTime;
-					$client->pluginData('CSSTskippedTrackID' => '') if ($client->pluginData('CSSTskippedTrackID') && $client->pluginData('CSSTskippedTrackID') ne $track->id);
 					customSkipTimer($client, $track) if ($hasSkipStartTime && $hasSkipStopTime);
 				}
 
@@ -129,14 +141,6 @@ sub _CSSTcommandCB {
 						customSkipTimer($client, $track) if ($hasSkipStartTime && $hasSkipStopTime);
 					}
 				}
-
-				## stop
-				if ($request->isCommand([["stop"]]) || $request->isCommand([['mode'],['stop']]) || $request->isCommand([['playlist'],['stop']]) || $request->isCommand([['playlist'],['sync']]) || $request->isCommand([['playlist'],['clear']]) || $request->isCommand([['power']])) {
-					main::DEBUGLOG && $log->is_debug && $log->debug('Received "stop", "clear", "power" or "sync" cb.');
-					Slim::Utils::Timers::killTimers($client, \&nextTrack);
-					Slim::Utils::Timers::killTimers($client, \&skipPart);
-					$client->pluginData('CSSTskippedTrackID' => '');
-				}
 			}
 		}
 	}
@@ -153,11 +157,10 @@ sub jumpToStartTime {
 
 	# get custom start time
 	my $currentComment = $track->comment;
-	return unless $currentComment =~ /STARTTIME:/;
-	$currentComment =~ /STARTTIME:([0-9]+([.,][0-9]+)*)STARTEND/;
+	return unless $currentComment && $currentComment =~ /STARTTIME:([0-9]+([.,][0-9]+)*)STARTEND/;
 	my $startTime = $1;
 	$startTime =~ s/,/./g;
-	my $songDuration = $track->secs;
+	my $songDuration = $track->secs || 0;
 	my $globalTimeCorrection = $prefs->get('globaltimecorr') / 1000;
 	if (($startTime + $globalTimeCorrection) >= $songDuration) {
 		main::DEBUGLOG && $log->is_debug && $log->debug('Start time >= song duration. Not jumping.');
@@ -182,11 +185,10 @@ sub customStopTimer {
 
 	# get custom stop time
 	my $currentComment = $track->comment;
-	return unless $currentComment =~ /STOPTIME:/;
-	$currentComment =~ /STOPTIME:([0-9]+([.,][0-9]+)*)STOPEND/;
+	return unless $currentComment && $currentComment =~ /STOPTIME:([0-9]+([.,][0-9]+)*)STOPEND/;
 	my $stopTime = $1;
 	$stopTime =~ s/,/./g;
-	my $songDuration = $track->secs;
+	my $songDuration = $track->secs || 0;
 	my $globalTimeCorrection = $prefs->get('globaltimecorr') / 1000;
 	if (($stopTime + $globalTimeCorrection) >= $songDuration) {
 		main::DEBUGLOG && $log->is_debug && $log->debug('Stop time >= song duration. Not skipping to next song.');
@@ -223,11 +225,10 @@ sub customSkipTimer {
 
 	# get custom skip start time
 	my $currentComment = $track->comment;
-	return unless $currentComment =~ /SKIPSTART:/;
-	$currentComment =~ /SKIPSTART:([0-9]+([.,][0-9]+)*)SKIPSTARTXXX/;
+	return unless $currentComment && $currentComment =~ /SKIPSTART:([0-9]+([.,][0-9]+)*)SKIPSTARTXXX/;
 	my $skipStartTime = $1;
 	$skipStartTime =~ s/,/./g;
-	my $songDuration = $track->secs;
+	my $songDuration = $track->secs || 0;
 	my $globalTimeCorrection = $prefs->get('globaltimecorr') / 1000;
 	if (($skipStartTime + $globalTimeCorrection) >= $songDuration) {
 		main::DEBUGLOG && $log->is_debug && $log->debug('Skip start time >= song duration. Not skipping.');
@@ -264,12 +265,11 @@ sub skipPart {
 
 	# get custom skip stop time
 	my $currentComment = $track->comment;
-	return unless $currentComment =~ /SKIPSTOP:/;
-	$currentComment =~ /SKIPSTOP:([0-9]+([.,][0-9]+)*)SKIPSTOPXXX/;
+	return unless $currentComment && $currentComment =~ /SKIPSTOP:([0-9]+([.,][0-9]+)*)SKIPSTOPXXX/;
 	my $skipStopTime = $1;
 	$skipStopTime =~ s/,/./g;
 	my $globalTimeCorrection = $prefs->get('globaltimecorr') / 1000;
-	my $songDuration = $track->secs;
+	my $songDuration = $track->secs || 0;
 	if (($skipStopTime + $globalTimeCorrection) >= $songDuration) {
 		main::DEBUGLOG && $log->is_debug && $log->debug('Skip stop time >= song duration. Not skipping.');
 		return;
@@ -296,32 +296,28 @@ sub trackInfoHandler {
 
 	return unless ($hasStartTime || $hasStopTime || ($hasSkipStartTime && $hasSkipStopTime));
 	if ($infoItem eq 'starttime') {
-		return unless $hasStartTime;
-		$currentComment =~ /STARTTIME:([0-9]+([.,][0-9]+)*)STARTEND/;
+		return unless $currentComment =~ /STARTTIME:([0-9]+([.,][0-9]+)*)STARTEND/;
 		my $startTime = $1;
 		$startTime =~ s/,/./g;
 
 		$infoItemName = string('PLUGIN_CUSTOMSTARTSTOPTIMES_CUSTOMSTARTTIME');
 		$returnVal = formatTime($startTime);
 	} elsif ($infoItem eq 'stoptime') {
-		return unless $hasStopTime;
-		$currentComment =~ /STOPTIME:([0-9]+([.,][0-9]+)*)STOPEND/;
+		return unless $currentComment =~ /STOPTIME:([0-9]+([.,][0-9]+)*)STOPEND/;
 		my $stopTime = $1;
 		$stopTime =~ s/,/./g;
 
 		$infoItemName = string('PLUGIN_CUSTOMSTARTSTOPTIMES_CUSTOMSTOPTIME');
 		$returnVal = formatTime($stopTime);
 	} elsif ($infoItem eq 'skipstarttime') {
-		return unless $hasSkipStartTime;
-		$currentComment =~ /SKIPSTART:([0-9]+([.,][0-9]+)*)SKIPSTARTXXX/;
+		return unless $currentComment =~ /SKIPSTART:([0-9]+([.,][0-9]+)*)SKIPSTARTXXX/;
 		my $skipStartTime = $1;
 		$skipStartTime =~ s/,/./g;
 
 		$infoItemName = string('PLUGIN_CUSTOMSTARTSTOPTIMES_CUSTOMSKIPSTARTTIME');
 		$returnVal = formatTime($skipStartTime);
 	} elsif ($infoItem eq 'skipstoptime') {
-		return unless $hasSkipStopTime;
-		$currentComment =~ /SKIPSTOP:([0-9]+([.,][0-9]+)*)SKIPSTOPXXX/;
+		return unless $currentComment =~ /SKIPSTOP:([0-9]+([.,][0-9]+)*)SKIPSTOPXXX/;
 		my $skipStopTime = $1;
 		$skipStopTime =~ s/,/./g;
 
@@ -404,6 +400,7 @@ sub _tempIgnoreCSST_web {
 	my $trackID = $params->{'trackid'};
 	main::DEBUGLOG && $log->is_debug && $log->debug('trackID = '.$trackID);
 
+	$params->{'tmpIgnorePeriod'} = $prefs->get('tmpignoreperiod') + 0;
 	_tempIgnoreCSST($client, $trackID);
 	return Slim::Web::HTTP::filltemplatefile('plugins/CustomStartStopTimes/html/tmpignorecsst.html', $params);
 }

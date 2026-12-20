@@ -13,9 +13,7 @@ use utf8;
 use base qw(Slim::Web::Settings);
 
 use Slim::Utils::Prefs;
-use Slim::Utils::Log;
 
-my $log = logger('plugin.customstartstoptimes');
 my $prefs = preferences('plugin.customstartstoptimes');
 
 sub name {
